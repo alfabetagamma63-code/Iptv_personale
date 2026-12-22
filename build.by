@@ -1,5 +1,4 @@
 import re, urllib.request
-
 SRC = [
  "https://nanobuo.github.io/iptv-italia/italia.m3u",
  "https://raw.githubusercontent.com/Mr-Flower/iptv-italia/main/italia.m3u8",
