@@ -1,0 +1,52 @@
+import re, urllib.request
+
+SRC = [
+ "https://nanobuo.github.io/iptv-italia/italia.m3u",
+ "https://raw.githubusercontent.com/Mr-Flower/iptv-italia/main/italia.m3u8",
+ "https://raw.githubusercontent.com/BuddyChewChew/pluto/refs/heads/main/pluto_it.m3u",
+]
+EPG = ["https://epgshare01.online/epgshare01/epg_ripper_IT1.xml.gz",
+       "https://epgshare01.online/epgshare01/epg_ripper_RAKUTEN1.xml.gz",
+       "https://raw.githubusercontent.com/matthuisman/i.mjh.nz/master/PlutoTV/it.xml.gz",
+       "https://www.open-epg.com/files/italy3.xml"]
+ORDER = ["Rai 1","Rai 2","Rai 3","Rete 4","Canale 5","Italia 1","La7","TV8","Nove","20",
+ "Rai 4","Iris","Rai 5","Rai Movie","Rai Premium","Cielo","TV2000","La7d","La5","Real Time",
+ "QVC","Food Network","Cine34","Focus","RTL 102.5","Warner TV","Giallo","Top Crime","Boing",
+ "K2","Rai Gulp","Rai YoYo","Frisbee","Cartoonito","Super!","Rai News 24","Italia 2","Mediaset Extra"]
+
+def norm(s): return re.sub(r"[^a-z0-9]","",s.lower())
+def get(u):
+    try: return urllib.request.urlopen(u,timeout=30).read().decode("utf-8","ignore")
+    except Exception as e: print("ERR",u,e); return ""
+
+items=[]
+for u in SRC:
+    L=get(u).splitlines()
+    for i,l in enumerate(L):
+        if l.startswith("#EXTINF") and i+1<len(L) and L[i+1].startswith("http"):
+            items.append((l,L[i+1].strip()))
+
+seen=set(); dtt={}; extra=[]
+for inf,url in items:
+    if url in seen: continue
+    seen.add(url)
+    name=inf.split(",")[-1].strip()
+    g=re.search(r'group-title="([^"]*)"',inf); g=g.group(1) if g else ""
+    k=norm(name)
+    if any(x in (g+name).lower() for x in ("pluto","rakuten","wedo")):
+        extra.append((inf,url,name)); continue
+    for n,o in enumerate(ORDER):
+        if k==norm(o) or k.startswith(norm(o)+"hd"):
+            dtt.setdefault(n,(inf,url,name)); break
+    else:
+        extra.append((inf,url,name))
+
+out=['#EXTM3U x-tvg-url="%s"'%",".join(EPG)]
+for n in sorted(dtt):
+    inf,url,name=dtt[n]
+    inf=re.sub(r'tvg-chno="[^"]*"','',inf).replace("#EXTINF:-1",f'#EXTINF:-1 tvg-chno="{n+1}"',1)
+    inf=re.sub(r'group-title="[^"]*"','',inf).replace("#EXTINF:-1",'#EXTINF:-1 group-title="Digitale Terrestre"',1)
+    out+= [inf,url]
+for inf,url,name in sorted(extra,key=lambda x:x[2].lower()):
+    out+=[inf,url]
+open("italia_merged.m3u","w",encoding="utf-8").write("\n".join(out)+"\n")
