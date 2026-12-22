@@ -1,0 +1,123 @@
+import urllib.request
+import re
+
+# Sorgenti M3U
+URL_DTT = "https://nanobuo.github.io/iptv-italia/italia.m3u"
+URL_MRFLOWER = "https://raw.githubusercontent.com/Mr-Flower/iptv-italia/main/italia.m3u8"
+URL_PLUTO = "https://raw.githubusercontent.com/BuddyChewChew/pluto/refs/heads/main/pluto_it.m3u"
+
+# EPG combinati nell'header
+EPG_URLS = ",".join([
+    "https://epgshare01.online/epgshare01/epg_ripper_IT1.xml.gz",
+    "https://raw.githubusercontent.com/matthuisman/i.mjh.nz/master/PlutoTV/it.xml",
+    "https://epgshare01.online/epgshare01/epg_ripper_RAKUTEN1.xml.gz"
+])
+
+# Mappa LCN italiana principale (nome normalizzato -> numero telecomando)
+LCN_MAP = {
+    "rai 1": 1, "rai 2": 2, "rai 3": 3,
+    "rete 4": 4, "canale 5": 5, "italia 1": 6,
+    "la7": 7, "tv8": 8, "nove": 9,
+    "rai 4": 21, "iris": 22, "rai 5": 23, "rai movie": 24,
+    "rai premium": 25, "cielo": 26, "27 twentyseven": 27, "twentyseven": 27,
+    "tv2000": 28, "la7d": 29, "la5": 30, "real time": 31,
+    "food network": 33, "cine34": 34, "focus": 35, "rtl 102.5": 36,
+    "warner tv": 37, "giallo": 38, "top crime": 39,
+    "boing": 40, "k2": 41, "rai gulp": 42, "rai yoyo": 43,
+    "frisbee": 44, "cartoonito": 46, "super!": 47,
+    "rai news 24": 48, "italia 2": 49, "sky tg24": 50, "tgcom24": 51,
+    "dmax": 52, "rai storia": 54, "mediaset extra": 55, "hgtv": 56,
+    "rai scuola": 57, "rai sport": 58, "motor trend": 59,
+    "sportitalia": 60, "rds social tv": 265
+}
+
+def fetch(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return resp.read().decode("utf-8", errors="ignore")
+
+def parse_m3u(content, force_group=None, start_chno=1000):
+    lines = [l.strip() for l in content.splitlines() if l.strip()]
+    channels = []
+    chno_counter = start_chno
+
+    for i in range(len(lines)):
+        if lines[i].startswith("#EXTINF"):
+            extinf = lines[i]
+            # Cerca l'URL nelle righe successive saltando eventuali #EXTVLCOPT
+            url = None
+            extra_tags = []
+            j = i + 1
+            while j < len(lines) and not lines[j].startswith("#EXTINF"):
+                if lines[j].startswith("#"):
+                    extra_tags.append(lines[j])
+                else:
+                    url = lines[j]
+                    break
+                j += 1
+            if not url:
+                continue
+
+            name = extinf.split(",")[-1].strip()
+            clean_name = re.sub(r"\s*\(.*?\)|\bhd\b|\bfhd\b", "", name, flags=re.I).strip().lower()
+
+            # Assegna numero LCN se presente nella mappa
+            lcn = LCN_MAP.get(clean_name)
+            if lcn is None:
+                m_chno = re.search(r'tvg-chno="(\d+)"', extinf)
+                if m_chno and force_group is None:
+                    lcn = int(m_chno.group(1))
+                else:
+                    lcn = chno_counter
+                    chno_counter += 1
+
+            # Aggiorna o inserisce tvg-chno
+            if 'tvg-chno="' in extinf:
+                extinf = re.sub(r'tvg-chno="\d*"', f'tvg-chno="{lcn}"', extinf)
+            else:
+                extinf = extinf.replace("#EXTINF:-1", f'#EXTINF:-1 tvg-chno="{lcn}"', 1)
+
+            # Forza gruppo se richiesto (es. Pluto / Rakuten)
+            if force_group:
+                if 'group-title="' in extinf:
+                    extinf = re.sub(r'group-title="[^"]*"', f'group-title="{force_group}"', extinf)
+                else:
+                    extinf = extinf.replace("#EXTINF:-1", f'#EXTINF:-1 group-title="{force_group}"', 1)
+
+            channels.append((lcn, clean_name, extinf, extra_tags, url))
+    return channels
+
+def main():
+    dtt_channels = parse_m3u(fetch(URL_DTT), start_chno=500)
+    
+    # Estrae solo Rakuten TV da Mr-Flower per evitare doppioni DTT
+    mr_raw = fetch(URL_MRFLOWER)
+    rakuten_blocks = []
+    lines = mr_raw.splitlines()
+    for i, line in enumerate(lines):
+        if "Rakuten" in line and line.startswith("#EXTINF"):
+            rakuten_blocks.append(line)
+            if i + 1 < len(lines):
+                rakuten_blocks.append(lines[i + 1])
+    rakuten_channels = parse_m3u("\n".join(rakuten_blocks), force_group="Rakuten TV", start_chno=2000)
+
+    pluto_channels = parse_m3u(fetch(URL_PLUTO), force_group="Pluto TV", start_chno=3000)
+
+    all_channels = dtt_channels + rakuten_channels + pluto_channels
+    all_channels.sort(key=lambda x: x[0])
+
+    seen_urls = set()
+    output = [f'#EXTM3U x-tvg-url="{EPG_URLS}"']
+    for lcn, _, extinf, extra_tags, url in all_channels:
+        if url in seen_urls:
+            continue
+        seen_urls.add(url)
+        output.append(extinf)
+        output.extend(extra_tags)
+        output.append(url)
+
+    with open("lista_unificata.m3u", "w", encoding="utf-8") as f:
+        f.write("\n".join(output) + "\n")
+
+if __name__ == "__main__":
+    main()
